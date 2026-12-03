@@ -21,7 +21,7 @@ using UnityEngine;
 
 namespace Oxide.Plugins
 {
-    [Info("TruePVE", "nivex", "2.4.9")]
+    [Info("TruePVE", "nivex", "2.5.0")]
     [Description("Improvement of the default Rust PVE behavior")]
     // Thanks to the original author, ignignokt84.
     internal class TruePVE : RustPlugin
@@ -2049,18 +2049,11 @@ namespace Oxide.Plugins
             return sw.BoatLock != null && sw.BoatLock.HasALock && sw.IsAuthed(attacker);
         }
 
-        private bool IsHopperAuthed(DroppedItem di, ulong hopperID)
+        private bool IsHopperAuthed(BaseEntity target, ulong ownerID, ulong hopperID)
         {
-            if (di.IsDestroyed || !di.GetBuildingPrivilege(di.WorldSpaceBounds(), true).Is(out BuildingPrivlidge priv)) return false;
-            if (!priv.authorizedPlayers.Contains(di.DroppedBy)) return false;
-            return hopperID == 0 || IsOwner(di.DroppedBy, hopperID) || priv.authorizedPlayers.Contains(hopperID);
-        }
-
-        private bool IsHopperAuthed(PlayerCorpse corpse, ulong hopperID)
-        {
-            if (corpse.IsDestroyed || !corpse.GetBuildingPrivilege(corpse.WorldSpaceBounds(), true).Is(out BuildingPrivlidge priv)) return false;
-            if (!priv.authorizedPlayers.Contains(corpse.playerSteamID)) return false;
-            return hopperID == 0 || IsOwner(corpse.playerSteamID, hopperID) || priv.authorizedPlayers.Contains(hopperID);
+            if (target.IsDestroyed || !target.GetBuildingPrivilege(target.WorldSpaceBounds(), true).Is(out BuildingPrivlidge priv)) return false;
+            if (!priv.authorizedPlayers.Contains(ownerID)) return false;
+            return hopperID == 0 || priv.authorizedPlayers.Contains(hopperID);
         }
 
         private bool IsAuthed(DecayEntity entity, BasePlayer attacker)
@@ -2344,7 +2337,6 @@ namespace Oxide.Plugins
             if (trace) Trace($"Using RuleSet \"{ruleSet.name}\"", 1);
 
             var selfDamageFlag = (_flags & RuleFlags.SelfDamage) != 0;
-            var mountRulesEvaluated = false;
 
             if (config.options.MountExclusion && !isVicId && isAtkId && HasDelayExclusion(attacker.userID) && HasDriver(entity, attacker, out var mounted))
             {
@@ -2410,13 +2402,6 @@ namespace Oxide.Plugins
                             if (trace) Trace($"Reflect damage ({reflectedDamage} {reflectType})", 1);
                             attacker.Hurt(reflectedDamage, reflectType, attacker, config.options.Reflect.Protection);
                         }
-                    }
-
-                    mountRulesEvaluated = true;
-                    if (isVictim && !isVicId && !config.options.VehiclesCanHurtNpcs && IsBlockedByVehicleRules(attacker))
-                    {
-                        if (trace) Trace($"{attacker} is mounted; vehicles cannot hurt npcs; block and return", 1);
-                        return false;
                     }
                 }
 
@@ -2717,7 +2702,7 @@ namespace Oxide.Plugins
 
             if (isAttacker)
             {
-                if (!mountRulesEvaluated && isAtkId && isVictim && !isVicId && !config.options.VehiclesCanHurtNpcs && IsBlockedByVehicleRules(attacker))
+                if (isAtkId && isVictim && !isVicId && !config.options.VehiclesCanHurtNpcs && IsBlockedByVehicleRules(attacker))
                 {
                     if (trace) Trace("Player is mounted; vehicles cannot hurt npcs; block and return", 1);
                     return false;
@@ -5002,9 +4987,24 @@ namespace Oxide.Plugins
                         if (trace) Trace($"Dropped item does not belong to a player (id={di.DroppedBy}); allow and return", 2);
                         return null;
                     }
-                    if (di.DroppedBy == 0 || di.DroppedBy == entity.OwnerID || IsHopperAuthed(di, entity.OwnerID))
+                    if (di.DroppedBy == 0 || di.DroppedBy == entity.OwnerID || IsHopperAuthed(di, di.DroppedBy, entity.OwnerID))
                     {
                         if (trace) Trace($"{entity} is authorized to loot the dropped item (id={di.DroppedBy}); allow and return", 2);
+                        return null;
+                    }
+                }
+
+                if (target.Is(out DroppedItemContainer container))
+                {
+                    ulong ownerID = container.playerSteamID.IsSteamId() ? container.playerSteamID : container.OwnerID;
+                    if (!ownerID.IsSteamId())
+                    {
+                        if (trace) Trace($"Dropped container does not belong to a player; allow and return", 2);
+                        return null;
+                    }
+                    if (ownerID == entity.OwnerID || IsHopperAuthed(container, ownerID, entity.OwnerID))
+                    {
+                        if (trace) Trace($"{entity} is authorized to loot the dropped container (id={ownerID}); allow and return", 2);
                         return null;
                     }
                 }
@@ -5016,7 +5016,7 @@ namespace Oxide.Plugins
                         if (trace) Trace($"Corpse does not belong to a player; allow and return", 2);
                         return null;
                     }
-                    if (corpse.playerSteamID == 0 || corpse.playerSteamID == entity.OwnerID || corpse.playerSteamID.IsSteamId() && IsHopperAuthed(corpse, entity.OwnerID))
+                    if (corpse.playerSteamID == 0 || corpse.playerSteamID == entity.OwnerID || corpse.playerSteamID.IsSteamId() && IsHopperAuthed(corpse, corpse.playerSteamID, entity.OwnerID))
                     {
                         if (trace) Trace($"{entity} is authorized to loot the corpse; allow and return", 2);
                         return null;
